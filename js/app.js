@@ -702,7 +702,7 @@
     }).join("");
 
     app.innerHTML =
-      renderTopbar("练习结果") +
+      renderTopbar("练习结果", true) +
       '<div class="page">' +
       '<div class="card score-card">' +
       '<div class="score-ring" style="--p:' + ringP + '%"><div class="val">' + score + '<small> / ' + totalScore + " 分</small></div><div class=\"lab\">正确率 " + pct + '%</div></div>' +
@@ -714,10 +714,9 @@
       '<div class="btn-row" style="margin-bottom:14px">' +
       (wrongIds.length ? '<button class="btn-sub" data-act="redo-wrong">错题重练</button>' : "") +
       '<button class="btn-sub" data-act="again">再来一套</button>' +
+      '<button class="btn-sub" data-act="home">返回首页</button>' +
       "</div>" +
       '<div class="card">' + listHtml + "</div>" +
-      '<div style="height:12px"></div>' +
-      '<button class="btn-main" data-act="home">返回首页</button>' +
       "</div>";
 
     bindBack(renderHome);
