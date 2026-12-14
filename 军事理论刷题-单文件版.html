@@ -459,17 +459,35 @@ var QUESTIONS = [{"id":1,"type":"judge","stem":"中国古代军事思想的主�
       if (Object.prototype.hasOwnProperty.call(data, k)) lsSet(k, data[k]);
     });
   }
+  function selectTextarea(ta) {
+    try {
+      ta.focus();
+      ta.select();
+      if (ta.setSelectionRange) ta.setSelectionRange(0, ta.value.length);
+    } catch (e) {}
+  }
   function copyFromTextarea(ta) {
-    var ok = false;
-    try { ta.focus(); ta.select(); ok = document.execCommand("copy"); } catch (e) {}
+    var text = ta.value || "";
+    if (!text) { toast("没有可复制的内容"); return; }
+    var manual = function () {
+      selectTextarea(ta);
+      toast("复制失败，请长按文本框 → 全选 → 复制");
+    };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(ta.value).then(
-        function () { toast("进度码已复制"); },
-        function () { toast(ok ? "进度码已复制" : "复制失败，请长按文本框全选复制"); }
-      );
-    } else {
-      toast(ok ? "进度码已复制" : "复制失败，请长按文本框全选复制");
+      try {
+        navigator.clipboard.writeText(text).then(
+          function () { toast("进度码已复制"); },
+          manual
+        );
+      } catch (e) { manual(); }
+      return;
     }
+    try {
+      selectTextarea(ta);
+      if (document.execCommand("copy")) {
+        toast("已尝试复制；如果粘贴为空，请长按文本框 → 全选 → 复制");
+      } else manual();
+    } catch (e) { manual(); }
   }
   function showExportDialog() {
     var code;
@@ -478,7 +496,7 @@ var QUESTIONS = [{"id":1,"type":"judge","stem":"中国古代军事思想的主�
     mask.className = "modal-mask";
     mask.innerHTML =
       '<div class="modal sync-modal"><h3>导出进度</h3>' +
-      '<p>复制下面的进度码，发到另一台设备上导入即可。进度码包含错题、连对、统计和练习记录，请勿发给不信任的人。</p>' +
+      '<p>复制下面的进度码，发到另一台设备上导入即可。进度码包含错题、连对、统计和练习记录，请勿发给不信任的人。如果点复制后粘贴没内容，请长按文本框 → 全选 → 复制。</p>' +
       '<textarea class="sync-code" readonly></textarea>' +
       '<div class="btn-row"><button class="btn-cancel">关闭</button><button class="btn-ok">复制进度码</button></div></div>';
     document.body.appendChild(mask);
