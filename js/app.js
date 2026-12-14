@@ -70,49 +70,161 @@
 
   /* ---------------- 进度导出 / 导入 ---------------- */
   var SYNC_PREFIX = "JSL1.";
+  var SYNC2_PREFIX = "JSL2.";
   var SYNC_KEYS = ["jsl_wrong_v1", "jsl_stats_v1", "jsl_session_v1", "jsl_filters_v1", "jsl_seen_v1", "jsl_history_v1"];
 
-  function b64Encode(str) {
-    var bytes = new TextEncoder().encode(str);
+  function bytesToB64(bytes) {
     var bin = "";
     for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin);
   }
-  function b64Decode(b64) {
+  function b64ToBytes(b64) {
     var bin = atob(b64);
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
+    return bytes;
   }
-  function exportProgressCode() {
+  function b64Encode(str) { return bytesToB64(new TextEncoder().encode(str)); }
+  function b64Decode(b64) { return new TextDecoder().decode(b64ToBytes(b64)); }
+  function deflateText(text) {
+    if (typeof CompressionStream === "undefined") return Promise.resolve(null);
+    try {
+      var stream = new Blob([new TextEncoder().encode(text)]).stream()
+        .pipeThrough(new CompressionStream("deflate"));
+      return new Response(stream).arrayBuffer().then(
+        function (buf) { return new Uint8Array(buf); },
+        function () { return null; }
+      );
+    } catch (e) { return Promise.resolve(null); }
+  }
+  function inflateBytes(bytes) {
+    if (typeof DecompressionStream === "undefined") return Promise.reject(new Error("当前浏览器不支持解压该进度码，请换新版浏览器"));
+    try {
+      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+      return new Response(stream).arrayBuffer().then(function (buf) {
+        return new TextDecoder().decode(new Uint8Array(buf));
+      });
+    } catch (e) { return Promise.reject(new Error("进度码解压失败，请确认复制完整")); }
+  }
+  function buildLegacyPayload(exportedAt) {
     var data = {};
     SYNC_KEYS.forEach(function (k) {
       var raw = localStorage.getItem(k);
       if (raw === null) return;
       try { data[k] = JSON.parse(raw); } catch (e) { data[k] = raw; }
     });
-    var payload = { app: "jsl-progress", version: 1, exportedAt: Date.now(), data: data };
-    return SYNC_PREFIX + b64Encode(JSON.stringify(payload));
+    return { app: "jsl-progress", version: 1, exportedAt: exportedAt, data: data };
+  }
+  function buildCompactPayload(exportedAt) {
+    var baseSec = Math.floor(exportedAt / 1000);
+    var baseMs = baseSec * 1000;
+    function delta(t) {
+      t = Number(t);
+      if (!isFinite(t) || t <= 0) return null;
+      return Math.round((t - baseMs) / 1000);
+    }
+    var payload = { a: "jsl-progress", v: 2, t: baseSec };
+    var raw = localStorage.getItem(LS_KEY.wrong);
+    if (raw !== null) {
+      var w = lsGet(LS_KEY.wrong, {}) || {};
+      var wc = {};
+      Object.keys(w).forEach(function (id) {
+        var it = w[id] || {};
+        wc[id] = [it.count || 0, it.okStreak || 0, it.lastAnswer === undefined ? null : it.lastAnswer, delta(it.time)];
+      });
+      payload.w = wc;
+    }
+    raw = localStorage.getItem(LS_KEY.history);
+    if (raw !== null) {
+      var h = lsGet(LS_KEY.history, {}) || {};
+      var hc = {};
+      Object.keys(h).forEach(function (id) {
+        var it = h[id] || {};
+        hc[id] = [it.n || 0, delta(it.t)];
+      });
+      payload.h = hc;
+    }
+    raw = localStorage.getItem(LS_KEY.stats);
+    if (raw !== null) payload.s = lsGet(LS_KEY.stats, null);
+    raw = localStorage.getItem(LS_KEY.filters);
+    if (raw !== null) payload.f = lsGet(LS_KEY.filters, null);
+    raw = localStorage.getItem(LS_KEY.session);
+    if (raw !== null) payload.x = lsGet(LS_KEY.session, null);
+    raw = localStorage.getItem(LS_KEY.seen);
+    if (raw !== null) payload.e = Object.keys(lsGet(LS_KEY.seen, {}) || {});
+    return payload;
+  }
+  function exportProgressCode() {
+    var exportedAt = Date.now();
+    var compact = buildCompactPayload(exportedAt);
+    return deflateText(JSON.stringify(compact)).then(function (bytes) {
+      if (bytes && bytes.length) return SYNC2_PREFIX + bytesToB64(bytes);
+      return SYNC_PREFIX + b64Encode(JSON.stringify(buildLegacyPayload(exportedAt)));
+    });
+  }
+  function expandCompactPayload(p) {
+    if (!p || p.a !== "jsl-progress" || p.v !== 2) throw new Error("这不是本网站的进度码");
+    var baseMs = (Number(p.t) || 0) * 1000;
+    function timeOf(delta) {
+      if (delta === null || delta === undefined) return 0;
+      return baseMs + (Number(delta) || 0) * 1000;
+    }
+    var data = {};
+    if (p.w && typeof p.w === "object") {
+      var w = {};
+      Object.keys(p.w).forEach(function (id) {
+        var a = p.w[id];
+        if (!Array.isArray(a)) return;
+        w[id] = { count: a[0] || 0, okStreak: a[1] || 0, lastAnswer: a[2] === undefined ? null : a[2], time: timeOf(a[3]) };
+      });
+      data[LS_KEY.wrong] = w;
+    }
+    if (p.h && typeof p.h === "object") {
+      var h = {};
+      Object.keys(p.h).forEach(function (id) {
+        var a = p.h[id];
+        if (!Array.isArray(a)) return;
+        h[id] = { n: a[0] || 0, t: timeOf(a[1]) };
+      });
+      data[LS_KEY.history] = h;
+    }
+    if (p.s && typeof p.s === "object") data[LS_KEY.stats] = p.s;
+    if (p.f && typeof p.f === "object") data[LS_KEY.filters] = p.f;
+    if (p.x && typeof p.x === "object") data[LS_KEY.session] = p.x;
+    if (Array.isArray(p.e)) {
+      var seen = {};
+      p.e.forEach(function (id) { seen[id] = 1; });
+      data[LS_KEY.seen] = seen;
+    }
+    if (!Object.keys(data).length) throw new Error("进度码里没有可导入的数据");
+    return data;
   }
   function parseProgressCode(text) {
     text = String(text || "").replace(/\s+/g, "");
-    if (text.indexOf(SYNC_PREFIX) === 0) text = text.slice(SYNC_PREFIX.length);
-    if (!text) throw new Error("请先粘贴进度码");
-    var payload;
-    try {
-      payload = JSON.parse(b64Decode(text));
-    } catch (e) {
-      throw new Error("进度码格式不正确，请检查是否复制完整");
+    if (!text) return Promise.reject(new Error("请先粘贴进度码"));
+    if (text.indexOf(SYNC2_PREFIX) === 0) {
+      var bytes;
+      try { bytes = b64ToBytes(text.slice(SYNC2_PREFIX.length)); }
+      catch (e) { return Promise.reject(new Error("进度码格式不正确，请检查是否复制完整")); }
+      return inflateBytes(bytes).then(function (json) {
+        var p;
+        try { p = JSON.parse(json); } catch (e) { throw new Error("进度码内容无法识别"); }
+        return expandCompactPayload(p);
+      });
     }
+    if (text.indexOf(SYNC_PREFIX) === 0) text = text.slice(SYNC_PREFIX.length);
+    var payload;
+    try { payload = JSON.parse(b64Decode(text)); }
+    catch (e) { return Promise.reject(new Error("进度码格式不正确，请检查是否复制完整")); }
     if (!payload || payload.app !== "jsl-progress" || !payload.data || typeof payload.data !== "object") {
-      throw new Error("这不是本网站的进度码");
+      return Promise.reject(new Error("这不是本网站的进度码"));
     }
     var data = {};
     SYNC_KEYS.forEach(function (k) {
       if (Object.prototype.hasOwnProperty.call(payload.data, k)) data[k] = payload.data[k];
     });
-    if (!Object.keys(data).length) throw new Error("进度码里没有可导入的数据");
-    return data;
+    if (!Object.keys(data).length) return Promise.reject(new Error("进度码里没有可导入的数据"));
+    return Promise.resolve(data);
   }
   function applyProgressData(data) {
     SYNC_KEYS.forEach(function (k) {
@@ -150,43 +262,47 @@
     } catch (e) { manual(); }
   }
   function showExportDialog() {
-    var code;
-    try { code = exportProgressCode(); } catch (e) { toast("导出失败：" + e.message); return; }
-    var mask = document.createElement("div");
-    mask.className = "modal-mask";
-    mask.innerHTML =
-      '<div class="modal sync-modal"><h3>导出进度</h3>' +
-      '<p>复制下面的进度码，发到另一台设备上导入即可。进度码包含错题、连对、统计和练习记录，请勿发给不信任的人。如果点复制后粘贴没内容，请长按文本框 → 全选 → 复制。</p>' +
-      '<textarea class="sync-code" readonly></textarea>' +
-      '<div class="btn-row"><button class="btn-cancel">关闭</button><button class="btn-ok">复制进度码</button></div></div>';
-    document.body.appendChild(mask);
-    var ta = $(".sync-code", mask);
-    ta.value = code;
-    ta.onclick = function () { ta.select(); };
-    $(".btn-cancel", mask).onclick = function () { mask.remove(); };
-    $(".btn-ok", mask).onclick = function () { copyFromTextarea(ta); };
-    mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
-    setTimeout(function () { try { ta.focus(); ta.select(); } catch (e) {} }, 50);
+    exportProgressCode().then(function (code) {
+      var mask = document.createElement("div");
+      mask.className = "modal-mask";
+      mask.innerHTML =
+        '<div class="modal sync-modal"><h3>导出进度</h3>' +
+        '<p>复制下面的进度码，发到另一台设备上导入即可。进度码已压缩，可直接发微信。如果点复制后粘贴没内容，请长按文本框 → 全选 → 复制。</p>' +
+        '<textarea class="sync-code" readonly></textarea>' +
+        '<div class="btn-row"><button class="btn-cancel">关闭</button><button class="btn-ok">复制进度码</button></div></div>';
+      document.body.appendChild(mask);
+      var ta = $(".sync-code", mask);
+      ta.value = code;
+      ta.onclick = function () { ta.select(); };
+      $(".btn-cancel", mask).onclick = function () { mask.remove(); };
+      $(".btn-ok", mask).onclick = function () { copyFromTextarea(ta); };
+      mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
+      setTimeout(function () { try { ta.focus(); ta.select(); } catch (e) {} }, 50);
+    }, function (e) {
+      toast("导出失败：" + (e && e.message ? e.message : "未知错误"));
+    });
   }
   function showImportDialog() {
     var mask = document.createElement("div");
     mask.className = "modal-mask";
     mask.innerHTML =
       '<div class="modal sync-modal"><h3>导入进度</h3>' +
-      '<p>把另一台设备导出的进度码粘贴到下面。导入会覆盖本设备当前的进度。</p>' +
-      '<textarea class="sync-code" placeholder="在此粘贴进度码（以 JSL1. 开头）"></textarea>' +
+      '<p>把另一台设备导出的进度码粘贴到下面。导入会覆盖本设备当前的进度。新版短进度码和旧版进度码都支持。</p>' +
+      '<textarea class="sync-code" placeholder="在此粘贴进度码（JSL1 或 JSL2 开头）"></textarea>' +
       '<div class="btn-row"><button class="btn-cancel">取消</button><button class="btn-ok">导入</button></div></div>';
     document.body.appendChild(mask);
     var ta = $(".sync-code", mask);
     $(".btn-cancel", mask).onclick = function () { mask.remove(); };
     $(".btn-ok", mask).onclick = function () {
-      var data;
-      try { data = parseProgressCode(ta.value); } catch (e) { toast(e.message); return; }
-      mask.remove();
-      confirmDialog("导入进度", "将用进度码中的数据覆盖本设备当前进度，确定导入吗？", "导入", function () {
-        applyProgressData(data);
-        toast("进度已导入");
-        setTimeout(function () { location.reload(); }, 400);
+      parseProgressCode(ta.value).then(function (data) {
+        mask.remove();
+        confirmDialog("导入进度", "将用进度码中的数据覆盖本设备当前进度，确定导入吗？", "导入", function () {
+          applyProgressData(data);
+          toast("进度已导入");
+          setTimeout(function () { location.reload(); }, 400);
+        });
+      }, function (e) {
+        toast(e && e.message ? e.message : "进度码无法识别");
       });
     };
     mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
