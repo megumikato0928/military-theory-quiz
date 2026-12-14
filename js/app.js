@@ -11,7 +11,8 @@
     stats: "jsl_stats_v1",
     session: "jsl_session_v1",
     filters: "jsl_filters_v1",
-    seen: "jsl_seen_v1"
+    seen: "jsl_seen_v1",
+    history: "jsl_history_v1"
   };
   var QUIZ_SIZES = [20, 50, 100];
   var SCORE_PER_Q = 2;
@@ -207,6 +208,7 @@
   }
   /* 累计做题（去重）：记录做过的题目 id */
   function getSeen() { return lsGet(LS_KEY.seen, {}); }
+  function getHistory() { return lsGet(LS_KEY.history, {}); }
   function markSeen(qid) {
     var seen = getSeen();
     if (!seen || typeof seen !== "object") seen = {};
@@ -214,6 +216,13 @@
       seen[qid] = 1;
       lsSet(LS_KEY.seen, seen);
     }
+    var h = getHistory();
+    if (!h || typeof h !== "object") h = {};
+    var item = h[qid] || { n: 0, t: 0 };
+    item.n = (item.n || 0) + 1;
+    item.t = Date.now();
+    h[qid] = item;
+    lsSet(LS_KEY.history, h);
   }
   function uniqueDoneCount() {
     var seen = getSeen();
@@ -236,6 +245,27 @@
       });
     }
     lsSet(LS_KEY.seen, seen);
+  }
+  function migrateHistory() {
+    if (localStorage.getItem(LS_KEY.history) !== null) return;
+    var h = {};
+    var seen = getSeen();
+    Object.keys(seen).forEach(function (id) { if (QMAP[id]) h[id] = { n: 1, t: 0 }; });
+    lsSet(LS_KEY.history, h);
+  }
+  /* 出题优先级：没做过的优先 -> 做得少的优先 -> 最久没做的优先；同等条件随机 */
+  function pickQuestions(pool, want) {
+    var h = getHistory();
+    var arr = shuffle(pool);
+    arr.sort(function (a, b) {
+      var ha = h[a.id] || { n: 0, t: 0 };
+      var hb = h[b.id] || { n: 0, t: 0 };
+      var na = ha.n || 0, nb = hb.n || 0;
+      if (na !== nb) return na - nb;
+      return (ha.t || 0) - (hb.t || 0);
+    });
+    var picks = arr.slice(0, want);
+    return shuffle(picks);
   }
 
   /* 错题入册（答错）：新增或 count+1，连对计数清零 */
@@ -449,7 +479,7 @@
     if (!pool.length) { toast("筛选条件下没有题目，请调整筛选"); return; }
     var filters = lsGet(LS_KEY.filters, { types: ALL_TYPES.slice(), cats: [], size: 20 });
     var want = QUIZ_SIZES.indexOf(filters.size) >= 0 ? filters.size : 20;
-    var picks = shuffle(pool).slice(0, want);
+    var picks = pickQuestions(pool, want);
     if (picks.length < want) toast("筛选范围内仅有 " + pool.length + " 道题，本次全部练习");
     session = {
       mode: "exam",
@@ -1035,6 +1065,7 @@
   /* ---------------- 启动 ---------------- */
   function boot() {
     migrateSeen();
+    migrateHistory();
     var s = loadSession();
     if (s) {
       session = s;
