@@ -19,7 +19,7 @@ out = out.replace(
     "<script>\n" + data + "\n</script>",
 )
 out = out.replace(
-    '<script src="js/app.js?v=5"></script>',
+    '<script src="js/app.js?v=6"></script>',
     "<script>\n" + app + "\n</script>",
 )
 

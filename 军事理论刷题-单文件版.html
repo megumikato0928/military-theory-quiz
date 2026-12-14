@@ -318,6 +318,16 @@ input[type="text"] { font-family: inherit; font-size: 15px; }
   .chip-grid.type-grid { grid-template-columns: repeat(4, 1fr); }
 }
 
+/* ============ 进度同步弹窗 ============ */
+.modal.sync-modal { max-width: 420px; }
+.modal textarea.sync-code {
+  width: 100%; height: 120px; resize: none;
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5;
+  color: var(--text); background: #f7f9fb; margin-bottom: 14px; word-break: break-all;
+}
+.modal .btn-ok { background: var(--primary); color: #fff; font-weight: 500; }
+
 </style>
 </head>
 <body>
@@ -394,6 +404,113 @@ var QUESTIONS = [{"id":1,"type":"judge","stem":"中国古代军事思想的主�
     document.body.appendChild(mask);
     $(".btn-cancel", mask).onclick = function () { mask.remove(); };
     $(".btn-danger", mask).onclick = function () { mask.remove(); onOk(); };
+    mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
+  }
+
+
+  /* ---------------- 进度导出 / 导入 ---------------- */
+  var SYNC_PREFIX = "JSL1.";
+  var SYNC_KEYS = ["jsl_wrong_v1", "jsl_stats_v1", "jsl_session_v1", "jsl_filters_v1", "jsl_seen_v1", "jsl_history_v1"];
+
+  function b64Encode(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function b64Decode(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function exportProgressCode() {
+    var data = {};
+    SYNC_KEYS.forEach(function (k) {
+      var raw = localStorage.getItem(k);
+      if (raw === null) return;
+      try { data[k] = JSON.parse(raw); } catch (e) { data[k] = raw; }
+    });
+    var payload = { app: "jsl-progress", version: 1, exportedAt: Date.now(), data: data };
+    return SYNC_PREFIX + b64Encode(JSON.stringify(payload));
+  }
+  function parseProgressCode(text) {
+    text = String(text || "").replace(/\s+/g, "");
+    if (text.indexOf(SYNC_PREFIX) === 0) text = text.slice(SYNC_PREFIX.length);
+    if (!text) throw new Error("请先粘贴进度码");
+    var payload;
+    try {
+      payload = JSON.parse(b64Decode(text));
+    } catch (e) {
+      throw new Error("进度码格式不正确，请检查是否复制完整");
+    }
+    if (!payload || payload.app !== "jsl-progress" || !payload.data || typeof payload.data !== "object") {
+      throw new Error("这不是本网站的进度码");
+    }
+    var data = {};
+    SYNC_KEYS.forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(payload.data, k)) data[k] = payload.data[k];
+    });
+    if (!Object.keys(data).length) throw new Error("进度码里没有可导入的数据");
+    return data;
+  }
+  function applyProgressData(data) {
+    SYNC_KEYS.forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(data, k)) lsSet(k, data[k]);
+    });
+  }
+  function copyFromTextarea(ta) {
+    var ok = false;
+    try { ta.focus(); ta.select(); ok = document.execCommand("copy"); } catch (e) {}
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(ta.value).then(
+        function () { toast("进度码已复制"); },
+        function () { toast(ok ? "进度码已复制" : "复制失败，请长按文本框全选复制"); }
+      );
+    } else {
+      toast(ok ? "进度码已复制" : "复制失败，请长按文本框全选复制");
+    }
+  }
+  function showExportDialog() {
+    var code;
+    try { code = exportProgressCode(); } catch (e) { toast("导出失败：" + e.message); return; }
+    var mask = document.createElement("div");
+    mask.className = "modal-mask";
+    mask.innerHTML =
+      '<div class="modal sync-modal"><h3>导出进度</h3>' +
+      '<p>复制下面的进度码，发到另一台设备上导入即可。进度码包含错题、连对、统计和练习记录，请勿发给不信任的人。</p>' +
+      '<textarea class="sync-code" readonly></textarea>' +
+      '<div class="btn-row"><button class="btn-cancel">关闭</button><button class="btn-ok">复制进度码</button></div></div>';
+    document.body.appendChild(mask);
+    var ta = $(".sync-code", mask);
+    ta.value = code;
+    ta.onclick = function () { ta.select(); };
+    $(".btn-cancel", mask).onclick = function () { mask.remove(); };
+    $(".btn-ok", mask).onclick = function () { copyFromTextarea(ta); };
+    mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
+    setTimeout(function () { try { ta.focus(); ta.select(); } catch (e) {} }, 50);
+  }
+  function showImportDialog() {
+    var mask = document.createElement("div");
+    mask.className = "modal-mask";
+    mask.innerHTML =
+      '<div class="modal sync-modal"><h3>导入进度</h3>' +
+      '<p>把另一台设备导出的进度码粘贴到下面。导入会覆盖本设备当前的进度。</p>' +
+      '<textarea class="sync-code" placeholder="在此粘贴进度码（以 JSL1. 开头）"></textarea>' +
+      '<div class="btn-row"><button class="btn-cancel">取消</button><button class="btn-ok">导入</button></div></div>';
+    document.body.appendChild(mask);
+    var ta = $(".sync-code", mask);
+    $(".btn-cancel", mask).onclick = function () { mask.remove(); };
+    $(".btn-ok", mask).onclick = function () {
+      var data;
+      try { data = parseProgressCode(ta.value); } catch (e) { toast(e.message); return; }
+      mask.remove();
+      confirmDialog("导入进度", "将用进度码中的数据覆盖本设备当前进度，确定导入吗？", "导入", function () {
+        applyProgressData(data);
+        toast("进度已导入");
+        setTimeout(function () { location.reload(); }, 400);
+      });
+    };
     mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
   }
 
@@ -722,7 +839,10 @@ var QUESTIONS = [{"id":1,"type":"judge","stem":"中国古代军事思想的主�
 
       '<button class="btn-main" data-act="start">开始练习（随机 ' +
       (poolSize < filters.size && poolSize > 0 ? poolSize : filters.size) + " 题）</button>" +
-      '<p style="text-align:center;color:var(--text-sub);font-size:12px;margin-top:10px">每答一题立即判对错 · 错题连对 ' + WRONG_NEED + ' 次自动移出错题集 · 进度本地保存</p>' +
+      '<p style="text-align:center;color:var(--text-sub);font-size:12px;margin-top:10px;margin-bottom:14px">每答一题立即判对错 · 错题连对 ' + WRONG_NEED + ' 次自动移出错题集 · 进度本地保存</p>' +
+      '<div class="card"><div class="section-title">进度同步 <span class="hint">换设备时导出/导入进度码</span></div>' +
+      '<div class="btn-row"><button class="btn-sub" data-act="export">导出进度</button>' +
+      '<button class="btn-sub" data-act="import">导入进度</button></div></div>' +
       "</div>";
 
     // 题型切换
@@ -762,6 +882,8 @@ var QUESTIONS = [{"id":1,"type":"judge","stem":"中国古代军事思想的主�
     });
     $("[data-act=start]", app).onclick = startExam;
     $("[data-act=wrongbook]", app).onclick = renderWrongbook;
+    $("[data-act=export]", app).onclick = showExportDialog;
+    $("[data-act=import]", app).onclick = showImportDialog;
   }
 
   function poolFromFilters() {
