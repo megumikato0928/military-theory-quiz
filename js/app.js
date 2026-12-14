@@ -10,7 +10,8 @@
     wrong: "jsl_wrong_v1",
     stats: "jsl_stats_v1",
     session: "jsl_session_v1",
-    filters: "jsl_filters_v1"
+    filters: "jsl_filters_v1",
+    seen: "jsl_seen_v1"
   };
   var QUIZ_SIZES = [20, 50, 100];
   var SCORE_PER_Q = 2;
@@ -204,6 +205,38 @@
     s.quizzes += 1;
     lsSet(LS_KEY.stats, s);
   }
+  /* 累计做题（去重）：记录做过的题目 id */
+  function getSeen() { return lsGet(LS_KEY.seen, {}); }
+  function markSeen(qid) {
+    var seen = getSeen();
+    if (!seen || typeof seen !== "object") seen = {};
+    if (!seen[qid]) {
+      seen[qid] = 1;
+      lsSet(LS_KEY.seen, seen);
+    }
+  }
+  function uniqueDoneCount() {
+    var seen = getSeen();
+    if (!seen || typeof seen !== "object") return 0;
+    var n = 0;
+    for (var k in seen) {
+      if (Object.prototype.hasOwnProperty.call(seen, k) && QMAP[k]) n++;
+    }
+    return n;
+  }
+  function migrateSeen() {
+    if (localStorage.getItem(LS_KEY.seen) !== null) return;
+    var seen = {};
+    var w = getWrong();
+    Object.keys(w).forEach(function (id) { if (QMAP[id]) seen[id] = 1; });
+    var s = lsGet(LS_KEY.session, null);
+    if (s && s.qids && s.answers) {
+      s.qids.forEach(function (id) {
+        if (QMAP[id] && s.answers[id] !== undefined && s.answers[id] !== null) seen[id] = 1;
+      });
+    }
+    lsSet(LS_KEY.seen, seen);
+  }
 
   /* 错题入册（答错）：新增或 count+1，连对计数清零 */
   function recordWrong(qids, answers) {
@@ -269,6 +302,7 @@
     var stats = getStats();
     var wrong = getWrong();
     var rate = stats.answered ? Math.round(stats.correct / stats.answered * 100) : 0;
+    var doneCount = uniqueDoneCount();
     var filters = lsGet(LS_KEY.filters, { types: ALL_TYPES.slice(), cats: [], size: 20 });
     if (!filters.types || !filters.types.length) filters.types = ALL_TYPES.slice();
     filters.types = filters.types.filter(function (t) { return ALL_TYPES.indexOf(t) >= 0; });
@@ -312,7 +346,7 @@
 
       '<div class="stat-grid">' +
       '<div class="stat-cell"><b>' + stats.quizzes + "</b><span>完成练习</span></div>" +
-      '<div class="stat-cell"><b>' + stats.answered + "</b><span>累计做题</span></div>" +
+      '<div class="stat-cell"><b>' + doneCount + "</b><span>累计做题（去重）</span></div>" +
       '<div class="stat-cell"><b>' + rate + '%</b><span>总正确率</span></div>' +
       "</div>" +
 
@@ -543,6 +577,7 @@
       if (inBook) fb.streak = 0;
     }
     s.fb = fb;
+    markSeen(q.id);
     addStats(1, correct ? 1 : 0);
     saveSession();
     renderPractice();
@@ -999,6 +1034,7 @@
 
   /* ---------------- 启动 ---------------- */
   function boot() {
+    migrateSeen();
     var s = loadSession();
     if (s) {
       session = s;
