@@ -2,6 +2,9 @@
 
 依据《复习资料（已加页码）.pdf》制作的学生复习刷题网站，模板来自 [LX-sta/freshman-handbook-quiz](https://github.com/LX-sta/freshman-handbook-quiz)。纯前端静态页面，无需安装、无需联网，可离线使用，也可直接部署到 GitHub Pages。
 
+- 在线访问：https://megumikato0928.github.io/military-theory-quiz/
+- 仓库地址：https://github.com/megumikato0928/military-theory-quiz
+
 ## 题库
 
 共 **685 题**，全部来自《复习资料（已加页码）.pdf》（共 100 页），每道题均标注了原资料页码：
