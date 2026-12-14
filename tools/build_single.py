@@ -15,11 +15,11 @@ out = out.replace(
     "<style>\n" + css + "\n</style>",
 )
 out = out.replace(
-    '<script src="js/data.js"></script>',
+    '<script src="js/data.js?v=2"></script>',
     "<script>\n" + data + "\n</script>",
 )
 out = out.replace(
-    '<script src="js/app.js"></script>',
+    '<script src="js/app.js?v=2"></script>',
     "<script>\n" + app + "\n</script>",
 )
 

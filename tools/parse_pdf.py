@@ -96,10 +96,19 @@ def parse_questions(pdf_path):
     return answers
 
 
+def load_corrections():
+    """判断题答案为“错”时的订正解析（按题目 id 索引）。"""
+    path = ROOT / "tools" / "judge_corrections.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def to_data(parsed):
+    corrections = load_corrections()
     out = []
     for idx, q in enumerate(parsed, 1):
-        out.append({
+        item = {
             "id": idx,
             "type": q["type"],
             "stem": q["stem"],
@@ -108,7 +117,10 @@ def to_data(parsed):
             "source": "《复习资料（已加页码）》第 %d 页" % q["page"],
             "category": "军事理论",
             "excerpt": "",
-        })
+        }
+        if q["type"] == "judge" and q["answer"] == ["B"] and str(idx) in corrections:
+            item["explain"] = corrections[str(idx)]
+        out.append(item)
     return out
 
 
